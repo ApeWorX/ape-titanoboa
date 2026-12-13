@@ -534,7 +534,10 @@ class BaseTitanoboaProvider(TestProviderAPI, ABC):
     def set_timestamp(self, new_timestamp: int):
         self._pending_timestamp = new_timestamp
 
-    def mine(self, num_blocks: int = 1):
+    def mine(self, num_blocks: int = 1, interval: int | None = None):
+        if interval is not None and interval < 0:
+            raise ProviderError("'interval' must be a non-negative number of seconds.")
+
         if self._pending_transactions:
             for tx_hash, tx in self._pending_transactions.items():
                 self._canonical_transactions[tx_hash] = tx
@@ -543,16 +546,30 @@ class BaseTitanoboaProvider(TestProviderAPI, ABC):
             self._execution_timestamp = None
 
         self._advance_chain(
-            blocks=num_blocks, transaction_hashes=list(self._pending_transactions.keys())
+            blocks=num_blocks,
+            transaction_hashes=list(self._pending_transactions.keys()),
+            interval=interval,
         )
         self._pending_transactions = {}
 
-    def _advance_chain(self, blocks: int = 1, transaction_hashes: list | None = None):
-        for _ in range(blocks):
+    def _advance_chain(
+        self,
+        blocks: int = 1,
+        transaction_hashes: list | None = None,
+        interval: int | None = None,
+    ):
+        first_timestamp: int | None = None
+        for index in range(blocks):
             # NOTE: auto-mine is off, the pending timestamp refers to the timestamp
             #   set before executing any EVM code (transactions), so it is the same
             #   in the block as it was when executed.
             timestamp = self.pending_timestamp
+            if interval is not None:
+                # Space the mined blocks' timestamps by 'interval' seconds,
+                # starting from the first mined block.
+                if first_timestamp is None:
+                    first_timestamp = timestamp
+                timestamp = first_timestamp + index * interval
 
             if self._pending_timestamp is not None:
                 # Unfreeze time.
@@ -563,6 +580,12 @@ class BaseTitanoboaProvider(TestProviderAPI, ABC):
             self._blocks.append(new_block)
             self.env.evm.patch.block_number += 1
             self.env.evm.patch.timestamp = timestamp
+
+        if interval is not None and blocks > 0 and self._pending_timestamp is None:
+            # Keep later blocks from going back in time past the last mined block.
+            self._timestamp_offset = max(
+                self._timestamp_offset, self._blocks[-1]["ts"] - int(time.time())
+            )
 
         # Hashes only appear in last block added.
         if transaction_hashes:
@@ -576,8 +599,9 @@ class BaseTitanoboaProvider(TestProviderAPI, ABC):
                 try:
                     message = decode(("string",), revert_data, strict=False)[0]
                 except Exception:
-                    # Likely a custom error.
-                    message = to_hex(revert_data)
+                    # Likely a custom error. Keep the 4-byte selector so ape can
+                    # decode it into a ``CustomError``.
+                    message = to_hex(raw_data)
 
             else:
                 message = VirtualMachineError.DEFAULT_MESSAGE
