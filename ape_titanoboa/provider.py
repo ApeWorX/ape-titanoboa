@@ -534,7 +534,7 @@ class BaseTitanoboaProvider(TestProviderAPI, ABC):
     def set_timestamp(self, new_timestamp: int):
         self._pending_timestamp = new_timestamp
 
-    def mine(self, num_blocks: int = 1):
+    def mine(self, num_blocks: int = 1, interval: int | None = None):  # noqa: ARG002
         if self._pending_transactions:
             for tx_hash, tx in self._pending_transactions.items():
                 self._canonical_transactions[tx_hash] = tx
@@ -576,8 +576,9 @@ class BaseTitanoboaProvider(TestProviderAPI, ABC):
                 try:
                     message = decode(("string",), revert_data, strict=False)[0]
                 except Exception:
-                    # Likely a custom error.
-                    message = to_hex(revert_data)
+                    # Likely a custom error. Keep the 4-byte selector so ape can
+                    # decode it into a ``CustomError``.
+                    message = to_hex(raw_data)
 
             else:
                 message = VirtualMachineError.DEFAULT_MESSAGE
