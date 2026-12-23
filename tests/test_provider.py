@@ -2,7 +2,12 @@ import time
 
 import pytest
 from ape import Contract, reverts
-from ape.exceptions import BlockNotFoundError, ContractLogicError, TransactionNotFoundError
+from ape.exceptions import (
+    BlockNotFoundError,
+    ContractLogicError,
+    ProviderError,
+    TransactionNotFoundError,
+)
 from ape.types.events import LogFilter
 from eth.exceptions import Revert
 from eth_utils import to_hex
@@ -324,6 +329,29 @@ def test_ChainManager_mine(  # noqa: N802
     height = chain.blocks.height
     chain.mine()
     assert chain.blocks.height == height + 1
+
+
+def test_mine_interval(chain):
+    start = chain.blocks.height
+    chain.provider.mine(4, interval=100)
+
+    timestamps = [chain.provider.get_block(n).timestamp for n in range(start + 1, start + 5)]
+    assert timestamps == [timestamps[0] + i * 100 for i in range(4)]
+
+    # Later blocks do not go back in time.
+    chain.provider.mine()
+    assert chain.provider.get_block("latest").timestamp >= timestamps[-1]
+
+    # Also works through the chain manager.
+    start = chain.blocks.height
+    chain.mine(3, interval=7)
+    timestamps = [chain.provider.get_block(n).timestamp for n in range(start + 1, start + 4)]
+    assert timestamps == [timestamps[0] + i * 7 for i in range(3)]
+
+
+def test_mine_negative_interval(chain):
+    with pytest.raises(ProviderError, match="non-negative"):
+        chain.provider.mine(2, interval=-1)
 
 
 def test_auto_mine(chain, owner, project):
